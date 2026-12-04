@@ -392,7 +392,14 @@
             </div>
             <div class="space-y-2 p-1 text-xs">
               <div>
-                <label class="eng-label mb-1"><span>Fuerza Cortante Actuante</span><span class="eng-symbol">(Vu)</span></label>
+                <label class="eng-label mb-1"><span>Cortante de diseño</span></label>
+                <select id="col-vu-fuente" onchange="calcularColumna()" class="w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 rounded p-1 font-bold text-slate-800 dark:text-slate-100 text-xs">
+                  <option value="capacidad" selected>Por capacidad: 2·Mpr/hn (pórticos)</option>
+                  <option value="manual">Manual (valor de abajo)</option>
+                </select>
+              </div>
+              <div>
+                <label class="eng-label mb-1"><span>Fuerza Cortante Actuante (modo manual)</span><span class="eng-symbol">(Vu)</span></label>
                 <div class="eng-cell-wrapper"><input type="text" id="col-vu" value="12.50" oninput="calcularColumna()" class="eng-cell-input"><span class="eng-unit-badge">Ton</span></div>
               </div>
               <div class="grid grid-cols-2 gap-1.5">
@@ -409,6 +416,15 @@
                   <select id="col-nramas" onchange="calcularColumna()" class="w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 rounded p-1 font-bold text-slate-800 dark:text-slate-100 text-xs">
                     <option value="2" selected>2 Ramas (Estribo simple)</option>
                     <option value="4">4 Ramas (Doble estribo/Grapas)</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="eng-label mb-1"><span>Ramas paralelas a b</span></label>
+                  <select id="col-nramas-b" onchange="calcularColumna()" class="w-full border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 rounded p-1 font-bold text-slate-800 dark:text-slate-100 text-xs">
+                    <option value="2" selected>2 ramas</option>
+                    <option value="3">3 ramas</option>
+                    <option value="4">4 ramas</option>
+                    <option value="5">5 ramas</option>
                   </select>
                 </div>
               </div>
@@ -440,6 +456,9 @@
           </button>
           <button onclick="setViewTab('view_corte')" id="nav-view_corte" class="nav-view-btn py-2 px-3 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition flex items-center gap-1.5">
             <i data-lucide="layers" class="w-3.5 h-3.5"></i> Vista en Corte
+          </button>
+          <button onclick="setViewTab('view_final')" id="nav-view_final" class="nav-view-btn py-2 px-3 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition flex items-center gap-1.5">
+            <i data-lucide="clipboard-list" class="w-3.5 h-3.5 text-red-600"></i> Dibujo final
           </button>
           <button onclick="setViewTab('view_3d')" id="nav-view_3d" class="nav-view-btn py-2 px-3 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition flex items-center gap-1.5">
             <i data-lucide="box" class="w-3.5 h-3.5 text-blue-500"></i> Vista 3D (WebGL)
@@ -524,6 +543,15 @@
             </h3>
             <p class="text-xs text-slate-500 dark:text-slate-400 mb-4">Distribución de estribos en Zona de Confinamiento (Lo) vs Zona Central (NTP E.060 Art 21.4)</p>
             <canvas id="corte-canvas" width="600" height="450" class="bg-white dark:bg-slate-900 rounded-lg border shadow-inner"></canvas>
+          </div>
+        </div>
+
+        <!-- DIBUJO FINAL TIPO PLANO -->
+        <div id="view_final" class="view-panel w-full max-w-4xl hidden flex flex-col items-center">
+          <div class="w-full bg-slate-50 dark:bg-slate-800 p-6 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm flex flex-col items-center">
+            <h3 class="text-sm font-extrabold text-slate-800 dark:text-slate-200 mb-2">Dibujo final de la sección (cuadro de planos)</h3>
+            <p class="text-xs text-slate-500 dark:text-slate-400 mb-4">Acero longitudinal, estribos y rótulo, listos para el plano. Se incluye en la memoria.</p>
+            <canvas id="final-canvas" width="640" height="560" class="bg-white rounded-lg border shadow-inner"></canvas>
           </div>
         </div>
 
@@ -997,6 +1025,24 @@
       if (Math.abs(dbEstCm - 0.80) < 0.05) nomEstribo = 'ø8mm';
       else if (Math.abs(dbEstCm - 1.27) < 0.05) nomEstribo = 'ø1/2"';
 
+      // Confinamiento: Ash/s requerido (E.060 cap. 21), por dirección. Se verifica con el s adoptado.
+      const fyt = Math.min(fy, 4200.0);
+      const ach = Math.max(1.0, (b - 2 * rec) * (h - 2 * rec));
+      const factorAg = Math.max(0.0, ag / ach - 1.0);
+      const ashReq = (bc) => Math.max(0.3 * bc * fc / fyt * factorAg, 0.09 * bc * fc / fyt);   // cm²/cm
+      const nRamasB = Math.max(2, Math.trunc(cleanFloat(p.nRamasB, 2)));
+      const bcB = Math.max(1.0, b - 2 * rec - dbEstCm), bcH = Math.max(1.0, h - 2 * rec - dbEstCm);
+      const dirs = [
+        { eje: 'b', bc: bcB, ramas: nRamas },    // cortando a lo largo de b cruzan las ramas paralelas a h
+        { eje: 'h', bc: bcH, ramas: nRamasB }    // cortando a lo largo de h cruzan las ramas paralelas a b
+      ].map(dd => {
+        const req = ashReq(dd.bc), ash = dd.ramas * areaBarraEst;
+        const sMax = ash / req;
+        let ramasNec = Math.ceil(req * soFinalCm / areaBarraEst - 1e-9);
+        return { ...dd, req_por_cm: round(req, 3), ash_cm2: round(ash, 2), ash_req_adoptado: round(req * soFinalCm, 2), s_max_cm: round(sMax, 1), ramas_nec: Math.max(2, ramasNec), cumple: sMax >= soFinalCm - 1e-9 };
+      });
+      const cumpleAsh = dirs.every(dd => dd.cumple);
+
       const rotulo = `${nomEstribo}: 1 @ 0.05m, ${numEstConf} @ ${(soFinalCm / 100.0).toFixed(2)}m, resto @ ${(sFueraFinalCm / 100.0).toFixed(2)}m`;
 
       return {
@@ -1016,7 +1062,8 @@
         s_fuera_cm: sFueraFinalCm,
         s_fuera_detalles: { sf_16db: sf1, sf_48db: sf2, sf_b: sf3, s_corte: round(sCorteCm, 1), s_d2: sMaxCorte },
         num_estribos_conf: numEstConf,
-        n_ramas: nRamas,
+        ash: dirs, cumple_ash: cumpleAsh,
+        n_ramas: nRamas, n_ramas_b: nRamasB,
         db_est_cm: dbEstCm,
         rotulo_estribos: rotulo
       };
@@ -1106,12 +1153,51 @@
         });
 
         const nRamas = Math.trunc(cleanFloat(data.n_ramas, 2));
-        const vuActuanteTon = cleanFloat(data.vu_actuante, 12.50);
+        const nRamasB = Math.trunc(cleanFloat(data.n_ramas_b, 2));
+        const vuManual = cleanFloat(data.vu_actuante, 12.50);
         const puMinTon = combosE060.length ? Math.min(...combosE060.map(c => c.P)) : 10.0;
 
-        const estribosInfo = calcularAceroTransversalE060({
-          b, h, hLibre, dbLongCm, dbEstCm, nRamas, vuActuanteTon, puMinTon, fc, fy, rec
-        });
+        // Cortante por capacidad: Ve = (Mpr,sup + Mpr,inf)/hn con Mpr a 1.25·fy sin φ, para la Pu de cada combinación sísmica.
+        const hnM = Math.max(0.5, hLibre);
+        const nomPr3 = calcularDiagramaInteraccion(b, h, fc, 1.25 * fy, rec, astUsado, capas).nominales;
+        const nomPr2 = calcularDiagramaInteraccion(h, b, fc, 1.25 * fy, rec, astUsado, capasM2).nominales;
+        const pMaxNom = nomPr3[0].P, pMinNom = nomPr3[nomPr3.length - 1].P;
+        const mprDe = (pts, pu) => phiMnParaPu(pts, Math.max(pMinNom, Math.min(pu, pMaxNom)));
+        const sism = combosE060.filter(c => /SIS/.test(c.nombre));
+        const lista = sism.length ? sism : combosE060;
+        const mpr3 = Math.max(...lista.map(c => mprDe(nomPr3, c.P)));
+        const mpr2 = Math.max(...lista.map(c => mprDe(nomPr2, c.P)));
+        const ve3 = 2 * mpr3 / hnM, ve2 = 2 * mpr2 / hnM;
+        const porCapacidad = String(data.vu_fuente || 'capacidad') === 'capacidad';
+        const capInfo = { mpr3: round(mpr3, 2), mpr2: round(mpr2, 2), ve3: round(ve3, 2), ve2: round(ve2, 2), hn: hnM, usada: porCapacidad };
+
+        const baseEst = { dbLongCm, dbEstCm, nRamas, nRamasB, puMinTon, fc, fy, rec, hLibre };
+        let estribosInfo;
+        if (porCapacidad) {
+          const eH = calcularAceroTransversalE060({ ...baseEst, b, h, vuActuanteTon: ve3 });     // V paralelo a h
+          const eB = calcularAceroTransversalE060({ ...baseEst, b: h, h: b, nRamas: nRamasB, nRamasB: nRamas, vuActuanteTon: ve2 }); // V paralelo a b
+          const rige = (eB.so_cm < eH.so_cm || (eB.so_cm === eH.so_cm && eB.s_fuera_cm < eH.s_fuera_cm)) ? 'b' : 'h';
+          estribosInfo = { ...(rige === 'b' ? eB : eH) };
+          // Verificaciones de ambas direcciones y confinamiento con la geometría real
+          estribosInfo.cumple_corte = eH.cumple_corte && eB.cumple_corte;
+          estribosInfo.direccion_rige = rige;
+          estribosInfo.dir_h = { vu: eH.vu_ton, vc: eH.vc_ton, vs: eH.vs_ton, phi_vn: eH.phi_vn_ton, cumple: eH.cumple_corte, s_corte: eH.s_corte_cm };
+          estribosInfo.dir_b = { vu: eB.vu_ton, vc: eB.vc_ton, vs: eB.vs_ton, phi_vn: eB.phi_vn_ton, cumple: eB.cumple_corte, s_corte: eB.s_corte_cm };
+          const so = estribosInfo.so_cm;
+          // Ash con el so adoptado (geometría original b×h)
+          const fytx = Math.min(fy, 4200.0), ab = Math.PI * (dbEstCm / 2) ** 2, ach = (b - 2 * rec) * (h - 2 * rec), fAg = Math.max(0, ag / ach - 1);
+          estribosInfo.ash = [{ eje: 'b', bc: b - 2 * rec - dbEstCm, ramas: nRamas }, { eje: 'h', bc: h - 2 * rec - dbEstCm, ramas: nRamasB }].map(dd => {
+            const req = Math.max(0.3 * dd.bc * fc / fytx * fAg, 0.09 * dd.bc * fc / fytx), aSh = dd.ramas * ab;
+            return { ...dd, bc: round(dd.bc, 2), req_por_cm: round(req, 3), ash_cm2: round(aSh, 2), ash_req_adoptado: round(req * so, 2), s_max_cm: round(aSh / req, 1), ramas_nec: Math.max(2, Math.ceil(req * so / ab - 1e-9)), cumple: aSh / req >= so - 1e-9 };
+          });
+          estribosInfo.cumple_ash = estribosInfo.ash.every(dd => dd.cumple);
+          estribosInfo.n_ramas = nRamas; estribosInfo.n_ramas_b = nRamasB;
+        } else {
+          estribosInfo = calcularAceroTransversalE060({ ...baseEst, b, h, vuActuanteTon: vuManual });
+        }
+        estribosInfo.capacidad = capInfo;
+        estribosInfo.vu_manual = round(vuManual, 2);
+        estribosInfo.manual_bajo = !porCapacidad && vuManual < Math.max(ve3, ve2) - 1e-9;
 
         const memoria = {
           titulo: "MEMORIA DE CÁLCULO - COLUMNA",
@@ -1135,7 +1221,9 @@
             `4. Generación de las 9 Combinaciones de Carga E.060 (1.4CM+1.7CV, 1.25(CM+CV)±SIS, 0.9CM±SIS)`,
             `5. Flexocompresión biaxial (Bresler si Pu ≥ 0.1f'c·Ag; contorno lineal si no): ratio máx = ${Math.max(...combosEvaluados.map(c => c.ratio)).toFixed(2)} → ${todosCumplen ? 'CUMPLE' : 'NO CUMPLE'}`,
             `6. Acero Transversal en Confinamiento (Lo = ${estribosInfo.lo_m} m): s_conf = ${estribosInfo.so_cm} cm`,
-            `7. Distribución Final de Estribos: ${estribosInfo.rotulo_estribos}`
+            `7. Distribución Final de Estribos: ${estribosInfo.rotulo_estribos}`,
+            `8. Cortante por capacidad: Ve = 2·Mpr/hn → Ve(h) = ${capInfo.ve3} t, Ve(b) = ${capInfo.ve2} t (${porCapacidad ? 'usado en el diseño' : 'solo referencia; el diseño usa el valor manual'})`,
+            `9. Confinamiento Ash: ${estribosInfo.cumple_ash ? 'CUMPLE' : 'NO CUMPLE'} en ambas direcciones`
           ]
         };
 
@@ -1342,6 +1430,8 @@
         db_est: getVal('col-diam-est', 0.95),
         n_ramas: getVal('col-nramas', 2),
         vu_actuante: getVal('col-vu', 12.50),
+        vu_fuente: document.getElementById('col-vu-fuente') ? document.getElementById('col-vu-fuente').value : 'capacidad',
+        n_ramas_b: getVal('col-nramas-b', 2),
         etabs: etabs
       };
 
@@ -1379,7 +1469,7 @@
           document.getElementById('box-estribos-detalles').innerHTML = `
             <div class="font-bold text-slate-800 dark:text-slate-200 border-b pb-1">§ Diseño a Cortante (NTP E.060 Art. 11.3 y 11.5):</div>
             <div>* Peralte efectivo: d = h - rec - db,est - db,long/2 = ${est.d_cm} cm</div>
-            <div>* Cortante actuante: Vu = ${est.vu_ton} Ton</div>
+            <div>* Cortante actuante (dirección ${est.direccion_rige || 'h'}): Vu = ${est.vu_ton} Ton</div>
             <div>* Resistencia del concreto: Vc = 0.53√f'c·b·d·(1+Nu/140Ag) = <strong>${est.vc_ton} Ton</strong></div>
             <div>* Acero requerido: Vs = Vu/Ф - Vc = <strong>${est.vs_ton} Ton</strong> (Ф = 0.85, ${est.n_ramas} ramas Ø${(est.db_est_cm||0.95).toFixed(2)}cm)</div>
             <div>* Espaciamiento por cortante: s_corte = Av·fy·d / Vs = <strong>${est.s_corte_cm} cm</strong></div>
@@ -1410,6 +1500,7 @@
             <div class="bg-emerald-600 text-white font-bold p-2.5 rounded-lg text-sm mt-3 text-center">
               As en estribos a usar: ${est.rotulo_estribos}
             </div>
+            ${bloqueCapacidadAshHTML(est)}
           `;
 
           // RENDER DEDICADO DE FLEXOCOMPRESIÓN E.060 EN PESTAÑA UI
@@ -1457,6 +1548,7 @@
           renderPMCanvas('pm-canvas-m3', result.diagrama, result.combos_e060, 'M3');
           renderPMCanvas('pm-canvas-m2', result.diagrama_m2, result.combos_e060, 'M2');
           renderPlantaCanvas(data.b, data.h, data);
+          renderFinalCanvas(data.b, data.h, data, result);
           renderCorteCanvas(data.b, data.h, data.h_libre, result.estribos);
 
           renderColumnaCanvas(data.b, data.h);
@@ -1473,6 +1565,7 @@
           if (!result.cumple_flexocompresion) fallas.push(`FLEXOCOMPRESIÓN (ratio ${result.ratio_max.toFixed(2)})`);
           if (!result.cumple_cuantia) fallas.push('CUANTÍA');
           if (!est.cumple_corte) fallas.push('CORTANTE');
+          if (est.cumple_ash === false) fallas.push('CONFINAMIENTO (Ash)');
           if (fallas.length === 0) {
             badgeTop.className = "text-xs px-3 py-1 rounded-full font-bold bg-emerald-100 text-emerald-800 border border-emerald-300";
             badgeTop.innerText = `✓ CUMPLE (ratio máx ${result.ratio_max.toFixed(2)})`;
@@ -1482,6 +1575,21 @@
           }
         }
       } catch (e) {}
+    }
+
+    function bloqueCapacidadAshHTML(est) {
+      const c = est.capacidad || {};
+      const filasAsh = (est.ash || []).map(a => `<div>* Dirección ${a.eje} (bc = ${a.bc ? a.bc : ''} cm, ${a.ramas} ramas): Ash = ${a.ash_cm2} cm² ${a.cumple ? '≥' : '<'} requerido ${a.ash_req_adoptado} cm² (s máx = ${a.s_max_cm} cm) → <strong class="${a.cumple ? 'text-emerald-700' : 'text-red-600'}">${a.cumple ? 'CUMPLE' : 'NO CUMPLE: usar ' + a.ramas_nec + ' ramas o menor s'}</strong></div>`).join('');
+      return `
+        <div class="font-bold text-slate-800 dark:text-slate-200 border-b pb-1 pt-3">§ Cortante por capacidad (pórticos, E.060 cap. 21):</div>
+        <div>* Mpr con 1.25·fy, sin φ, a la Pu de cada combinación sísmica: Mpr(h) = ${c.mpr3} t·m, Mpr(b) = ${c.mpr2} t·m</div>
+        <div>* Ve = 2·Mpr/hn (hn = ${c.hn} m): Ve(h) = <strong>${c.ve3} t</strong>, Ve(b) = <strong>${c.ve2} t</strong></div>
+        <div>* ${c.usada ? 'Se usa Ve como Vu de diseño en cada dirección (rige la dirección ' + (est.direccion_rige || 'h') + ').' : 'Modo manual: Vu = ' + est.vu_manual + ' t.'}</div>
+        ${est.manual_bajo ? '<div class="p-2 rounded-lg font-bold text-center bg-red-200 text-red-900">⚠ El Vu manual es menor que el cortante por capacidad: el estribado puede estar corto.</div>' : ''}
+        <div class="font-bold text-slate-800 dark:text-slate-200 border-b pb-1 pt-3">§ Acero de confinamiento (Ash, E.060 cap. 21):</div>
+        <div>* Ash/s ≥ 0.3·bc·f'c/fyt·(Ag/Ach − 1) y ≥ 0.09·bc·f'c/fyt, con s = ${est.so_cm} cm</div>
+        ${filasAsh}
+        <div class="p-2 rounded-lg font-bold text-center ${est.cumple_ash ? 'bg-emerald-200 text-emerald-900' : 'bg-red-200 text-red-900'}">${est.cumple_ash ? '✓ CUMPLE Ash EN AMBAS DIRECCIONES' : '✗ NO CUMPLE Ash: aumentar ramas (ver arriba) o reducir s'}</div>`;
     }
 
     function calcPesoPorMetro(db_cm) {
@@ -1517,6 +1625,7 @@
       const imgPMm2 = document.getElementById('pm-canvas-m2') ? document.getElementById('pm-canvas-m2').toDataURL('image/png') : '';
       const imgPlanta = document.getElementById('planta-canvas') ? document.getElementById('planta-canvas').toDataURL('image/png') : '';
       const imgCorte = document.getElementById('corte-canvas') ? document.getElementById('corte-canvas').toDataURL('image/png') : '';
+      const imgFinal = document.getElementById('final-canvas') ? document.getElementById('final-canvas').toDataURL('image/png') : '';
       const img3D = (renderer3D && renderer3D.domElement) ? renderer3D.domElement.toDataURL('image/png') : '';
 
       const inp = ultimoResultado ? ultimoResultado.input_data : {};
@@ -1746,6 +1855,12 @@
                 </p>
               </div>
 
+              <!-- FIGURA 3B: DIBUJO FINAL -->
+              <div class="border border-slate-300 rounded-lg p-3 bg-slate-50 text-center shadow-xs">
+                <p class="font-bold text-xs text-slate-800 mb-1">Figura 3b: Dibujo final de la sección</p>
+                <img src="${imgFinal}" class="mx-auto rounded border border-slate-300 max-h-[360px] bg-white my-2">
+              </div>
+
               <!-- FIGURA 4: MODELO 3D TRIDIMENSIONAL -->
               <div class="border border-slate-700 rounded-lg p-3 bg-slate-900 text-white text-center shadow-xs">
                 <p class="font-bold text-xs mb-1 text-blue-300">Figura 4: Modelo Tridimensional (Render 3D de Concreto y Armadura de Acero)</p>
@@ -1764,7 +1879,7 @@
           <div class="mb-3">
             <h4 class="font-bold text-slate-800 mb-1">1°) Cortante Actuante y Peralte Efectivo</h4>
             <div class="formula-card">
-              <p>Cortante actuante de diseño: <strong>Vu = ${est.vu_ton} Ton</strong></p>
+              <p>Cortante actuante de diseño (dirección ${est.direccion_rige || 'h'}, la que rige el estribado): <strong>Vu = ${est.vu_ton} Ton</strong></p>
               <p>Peralte efectivo: d = h - rec - db,est - db,long/2 = <strong>${est.d_cm} cm</strong></p>
             </div>
           </div>
@@ -1804,6 +1919,16 @@
               <p class="font-bold text-slate-900 mb-0.5 mt-1.5">§ Espaciamiento Fuera de Confinamiento (s_resto):</p>
               <p>* 16 db long = ${est.s_fuera_detalles ? est.s_fuera_detalles.sf_16db : 25} cm | 48 db estribo = ${est.s_fuera_detalles ? est.s_fuera_detalles.sf_48db : 25} cm | b = ${est.s_fuera_detalles ? est.s_fuera_detalles.sf_b : 25} cm => El menor = ${est.s_fuera_cm} cm</p>
               <p class="font-bold text-blue-900 mt-1.5">=> Distribución Final de Estribos: ${est.rotulo_estribos}</p>
+            </div>
+          </div>
+
+          <div class="mb-3">
+            <h4 class="font-bold text-slate-800 mb-1">6°) Cortante por capacidad y acero de confinamiento (Ash)</h4>
+            <div class="formula-card">
+              <p>Ve = 2·Mpr/hn, Mpr con 1.25·fy sin φ a la Pu de cada combinación sísmica, hn = ${est.capacidad ? est.capacidad.hn : ''} m.</p>
+              <p>Mpr(h) = ${est.capacidad ? est.capacidad.mpr3 : ''} t·m → Ve(h) = <strong>${est.capacidad ? est.capacidad.ve3 : ''} t</strong>; Mpr(b) = ${est.capacidad ? est.capacidad.mpr2 : ''} t·m → Ve(b) = <strong>${est.capacidad ? est.capacidad.ve2 : ''} t</strong>. ${est.capacidad && est.capacidad.usada ? 'Se usó Ve como Vu de diseño.' : 'Modo manual: Vu = ' + est.vu_manual + ' t.'}</p>
+              ${(est.ash || []).map(a => `<p>Ash dirección ${a.eje}: ${a.ramas} ramas = ${a.ash_cm2} cm² ${a.cumple ? '≥' : '<'} ${a.ash_req_adoptado} cm² requerido con s = ${est.so_cm} cm → <strong>${a.cumple ? 'CUMPLE' : 'NO CUMPLE (usar ' + a.ramas_nec + ' ramas o menor s)'}</strong></p>`).join('')}
+              <p class="text-[10px] text-slate-500">No se verifican ganchos suplementarios ni la separación entre ramas; verificar el Mpr contra los momentos de las vigas del nudo y la relación columna fuerte-viga débil.</p>
             </div>
           </div>
 
@@ -2019,6 +2144,66 @@
       ctx.fillText(`Refuerzo: ${rotulo}`, x0 + wPx + 15, y0 + hPx/2 - 10);
       ctx.fillText(`Recubrimiento: r = 4.0 cm`, x0 + wPx + 15, y0 + hPx/2 + 10);
       ctx.fillText(`Estribos: Ø 3/8" @ 135°`, x0 + wPx + 15, y0 + hPx/2 + 30);
+    }
+
+    // Cuadro de plano: sección con acero y estribo, rótulos, cotas y texto de estribos.
+    function renderFinalCanvas(b, h, inpData, result) {
+      const canvas = document.getElementById('final-canvas');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      const W = canvas.width, H = canvas.height;
+      ctx.clearRect(0, 0, W, H);
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
+      ctx.strokeStyle = '#111'; ctx.fillStyle = '#111'; ctx.lineWidth = 1.5;
+      ctx.strokeRect(1, 1, W - 2, H - 2);
+      const linea = (y) => { ctx.beginPath(); ctx.moveTo(1, y); ctx.lineTo(W - 1, y); ctx.lineWidth = 1.2; ctx.stroke(); };
+      const el = document.getElementById('proj-elemento');
+      const cod = document.getElementById('proj-codigo');
+      const titulo = ((el && el.value) || 'COLUMNA') + (cod && cod.value ? ` (${cod.value})` : '');
+      ctx.textAlign = 'center'; ctx.font = 'bold 20px Arial';
+      ctx.fillText(titulo, W / 2, 30); linea(46);
+
+      const rec = 4.0;
+      const area = { x: 150, y: 62, w: W - 300, h: 290 };
+      const sc = Math.min(area.w / b, area.h / h);
+      const wPx = b * sc, hPx = h * sc, x0 = (W - wPx) / 2, y0 = area.y + (area.h - hPx) / 2;
+      ctx.lineWidth = 1.6; ctx.strokeRect(x0, y0, wPx, hPx);
+      const r = rec * sc;
+      ctx.lineWidth = 2.4; ctx.strokeRect(x0 + r, y0 + r, wPx - 2 * r, hPx - 2 * r);
+      ctx.beginPath(); ctx.moveTo(x0 + r + 4, y0 + r + 16); ctx.lineTo(x0 + r + 20, y0 + r + 32);
+      ctx.moveTo(x0 + r + 14, y0 + r + 4); ctx.lineTo(x0 + r + 30, y0 + r + 20); ctx.stroke();
+
+      const inp = inpData || {};
+      const varillas = obtenerListaVarillas(inp);
+      const realW = Math.max(1, b - 2 * rec), realH = Math.max(1, h - 2 * rec);
+      varillas.forEach(v => {
+        const rx = x0 + r + (v.x / realW) * (wPx - 2 * r);
+        const ry = y0 + r + (v.y / realH) * (hPx - 2 * r);
+        ctx.beginPath(); ctx.arc(rx, ry, Math.max(3, v.db * sc / 2 + 1), 0, 2 * Math.PI); ctx.fillStyle = '#111'; ctx.fill();
+      });
+      ctx.fillStyle = '#111'; ctx.strokeStyle = '#111';
+      // cotas
+      ctx.lineWidth = 1; ctx.font = '13px Arial';
+      const cy = y0 + hPx + 16;
+      ctx.beginPath(); ctx.moveTo(x0, cy); ctx.lineTo(x0 + wPx, cy); ctx.moveTo(x0, cy - 5); ctx.lineTo(x0, cy + 5); ctx.moveTo(x0 + wPx, cy - 5); ctx.lineTo(x0 + wPx, cy + 5); ctx.stroke();
+      ctx.textAlign = 'center'; ctx.fillText((b / 100).toFixed(2), x0 + wPx / 2, cy + 16);
+      const cx = x0 + wPx + 24;
+      ctx.beginPath(); ctx.moveTo(cx, y0); ctx.lineTo(cx, y0 + hPx); ctx.moveTo(cx - 5, y0); ctx.lineTo(cx + 5, y0); ctx.moveTo(cx - 5, y0 + hPx); ctx.lineTo(cx + 5, y0 + hPx); ctx.stroke();
+      ctx.textAlign = 'left'; ctx.fillText((h / 100).toFixed(2), cx + 8, y0 + hPx / 2 + 4);
+      // rótulo del acero a la izquierda
+      const rot = (result && result.rotulo_acero) ? result.rotulo_acero : '';
+      ctx.textAlign = 'right'; ctx.font = 'bold 14px Arial';
+      ctx.fillText(rot, x0 - 12, y0 + hPx / 2 + 4);
+      ctx.beginPath(); ctx.moveTo(x0 - 8, y0 + hPx / 2); ctx.lineTo(x0 + r + 6, y0 + hPx / 2); ctx.lineWidth = 0.8; ctx.stroke();
+
+      linea(418);
+      ctx.textAlign = 'center'; ctx.font = 'bold 15px Arial';
+      ctx.fillText(`${(b / 100).toFixed(2)} m x ${(h / 100).toFixed(2)} m`, W / 2, 442); linea(458);
+      ctx.font = '14px Arial';
+      const est = result ? result.estribos : null;
+      const nom = est ? (Math.abs(est.db_est_cm - 0.80) < 0.05 ? '8 mm' : Math.abs(est.db_est_cm - 1.27) < 0.05 ? '1/2"' : '3/8"') : '3/8"';
+      ctx.fillText(`Estribos ϕ ${nom}: ${est ? est.rotulo_estribos.replace(/^[^:]*:\s*/, '') : ''}`, W / 2, 484); linea(502);
+      ctx.font = 'bold 15px Arial'; ctx.fillText('Columna Estructural', W / 2, 530);
     }
 
     function renderCorteCanvas(b, h, Hc, estribos) {
